@@ -1,0 +1,18 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+.vscode/
+
+# Python
+__pycache__/
+*.pyc
+
+# Node / Vercel
+node_modules/
+.vercel/
+.env*
+
+# Claude Code local settings (machine-specific)
+.claude/settings.local.json

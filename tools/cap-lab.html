@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>cap test</title>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#871014;font:14px Archivo,sans-serif;color:#fff}
+#stage{width:100vw;height:80vh}
+#ui{display:flex;gap:6px;flex-wrap:wrap;padding:10px}
+button{font:inherit;padding:6px 10px}
+#shots{display:flex;gap:8px;padding:10px}#shots img{width:180px;background:#333}
+</style></head><body>
+<div id="sprite"></div>
+<div id="stage"></div>
+<div id="ui"></div>
+<div id="shots"></div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+<script src="../js/cap.js"></script>
+<script>
+(async () => {
+  document.getElementById('sprite').innerHTML = await fetch('../assets/logo/sprite.svg').then(r => r.text());
+  await LKCap.whenReady;
+  const st = LKCap.Stage(document.getElementById('stage'), { colorway: 'damu' });
+  window.st = st;
+  const ui = document.getElementById('ui');
+  for (const id of Object.keys(LKCap.COLORWAYS)) { const b = document.createElement('button'); b.textContent = id; b.onclick = () => { st.setColorway(id); document.body.style.background = LKCap.COLORWAYS[id].ground; }; ui.append(b); }
+  for (const v of Object.keys(LKCap.VIEWS)) { const b = document.createElement('button'); b.textContent = v; b.onclick = () => st.setView(v); ui.append(b); }
+})();
+</script>
+</body></html>

@@ -1,0 +1,7 @@
+# Keep the deployed site lean: only what the page loads.
+# Everything below stays in the GitHub repo.
+.claude/
+tools/
+*.md
+assets/mockup-kit/
+assets/source/
