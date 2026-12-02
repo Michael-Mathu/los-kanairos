@@ -7,6 +7,8 @@ A one-page flagship for Los Kanairos. It covers:
 - the craft story (a camera that zooms into the photo), the Drop 001 kanga and the two marks
 - the city, The List and a full-screen menu
 
+**Live:** https://los-kanairos.vercel.app (Vercel project `los-kanairos`; every push to `main` on GitHub deploys automatically).
+
 The brand thinking is in [BRAND-PLAYBOOK.md](BRAND-PLAYBOOK.md). What the renders set as the design, and what to shoot next, is in [MOCKUP-BRIEF.md](MOCKUP-BRIEF.md).
 
 ## Run it
