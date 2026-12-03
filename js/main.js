@@ -339,16 +339,27 @@
   /* ---------------------------------------------------------------- */
   /* Images: set, fade in when loaded                                  */
   /* ---------------------------------------------------------------- */
+  const warm = new Set(); // photos already decoded: they swap in with no fade
   function setImg(img, src, alt) {
     if (!img) return;
     if (alt != null) img.alt = alt;
     if (!src) { img.hidden = true; img.removeAttribute('src'); return; }
     if (img.getAttribute('src') === src) { img.hidden = false; return; }
-    img.classList.remove('is-loaded');
+    const ready = warm.has(src);
+    if (!ready) img.classList.remove('is-loaded');
     img.onload = () => img.classList.add('is-loaded');
     img.src = src;
     img.hidden = false;
-    if (img.complete && img.naturalWidth) img.classList.add('is-loaded');
+    if (ready || (img.complete && img.naturalWidth)) img.classList.add('is-loaded');
+  }
+  function warmUp() {
+    ORDER.forEach((id) => {
+      const src = imageFor(id);
+      if (!src || warm.has(src)) return;
+      const im = new Image();
+      im.src = src;
+      (im.decode ? im.decode() : Promise.reject()).then(() => warm.add(src), () => { im.onload = () => warm.add(src); });
+    });
   }
 
   /* ---------------------------------------------------------------- */
@@ -357,26 +368,67 @@
   let heroCw = ORDER[0];
   const deck = { front: $('[data-deck="front"]'), b1: $('[data-deck="b1"]'), b2: $('[data-deck="b2"]') };
   const frontCard = $('.hero__card--front');
-  function paintDeck(id, animate) {
+  const back1 = $('.hero__card--b1'), back2 = $('.hero__card--b2');
+  const DIM = 'brightness(.7) saturate(.9)', LIT = 'brightness(1) saturate(1)';
+  let deckAnims = [];
+
+  // A card's resting pose, read from the CSS that places it (translate %, rotate deg, scale).
+  function pose(card) {
+    const cs = getComputedStyle(card);
+    if (card === frontCard) return { x: 0, y: 0, r: parseFloat(cs.rotate) || 0, s: 1 };
+    const n = (v) => parseFloat(cs.getPropertyValue(v)) || 0;
+    const sp = n('--spread'), fan = n('--fan');
+    return { x: (n('--bx') + n('--fx') * fan) * sp, y: n('--by'), r: (n('--br') + n('--fr') * fan) * sp, s: parseFloat(cs.scale) || 1 };
+  }
+  // The transform that makes a card resting at pose a appear at pose b.
+  const at = (a, b) => `scale(${1 / a.s}) rotate(${-a.r}deg) translate(${b.x - a.x}%, ${b.y - a.y}%) rotate(${b.r}deg) scale(${b.s})`;
+
+  // Deal the deck one step: the waiting card comes forward, the front card steps back, a new one slides in behind.
+  function deal(dir) {
+    const waiting = dir > 0 ? back2 : back1; // shows the new colourway's spot before the step
+    const retreat = dir > 0 ? back1 : back2; // now holds the old front photo
+    const pFront = pose(frontCard), pWait = pose(waiting), pRet = pose(retreat);
+    const D = 1150, ease = 'cubic-bezier(.68,0,.16,1)';
+    frontCard.style.zIndex = 3;
+    retreat.style.zIndex = 2;
+    const a = frontCard.animate([{ transform: at(pFront, pWait), filter: DIM }, { transform: 'none', filter: LIT }], { duration: D, easing: ease });
+    deckAnims = [
+      a,
+      retreat.animate([{ transform: at(pRet, pFront), filter: LIT }, { transform: 'none', filter: DIM }], { duration: D, easing: ease }),
+      waiting.animate(
+        [{ transform: `translate(${-dir * 14}%, 2%) scale(.9)`, opacity: 0 }, { transform: 'none', opacity: 1 }],
+        { duration: 800, delay: 420, easing: 'cubic-bezier(.2,.75,.1,1)', fill: 'backwards' },
+      ),
+    ];
+    a.onfinish = () => { if (deckAnims[0] === a) unstack(); };
+  }
+  function unstack() { [frontCard, back1, back2].forEach((c) => { c.style.zIndex = ''; }); }
+  function paintDeck(id, mode) {
     const i = ORDER.indexOf(id), n = ORDER.length;
     const prev = ORDER[(i - 1 + n) % n], next = ORDER[(i + 1) % n];
+    deckAnims.forEach((a) => a.cancel());
+    deckAnims = [];
+    unstack();
     setImg(deck.front, imageFor(id), altFor(id));
     setImg(deck.b1, imageFor(prev), '');
     setImg(deck.b2, imageFor(next), '');
     $('[data-deck-name]').textContent = PRODUCTS[id].name;
     frontCard.setAttribute('aria-label', `View ${PRODUCTS[id].name}`);
-    if (animate && !reduce && frontCard.animate) {
+    if (!mode || reduce || !frontCard.animate) return;
+    if (mode === 'next' || mode === 'prev') { deal(mode === 'next' ? 1 : -1); return; }
+    deckAnims = [
       frontCard.animate(
         [{ transform: 'translateY(42px) rotate(-7deg) scale(.94)', opacity: 0 }, { transform: 'none', opacity: 1 }],
         { duration: 850, easing: 'cubic-bezier(.2,.75,.1,1)' },
-      );
-      $$('.hero__card--b1, .hero__card--b2').forEach((c, k) => c.animate(
+      ),
+      ...[back1, back2].map((c, k) => c.animate(
         [{ transform: `translateX(${k ? -40 : 40}px) rotate(0deg)`, opacity: 0 }, { transform: 'none', opacity: 1 }],
         { duration: 900, delay: 80, easing: 'cubic-bezier(.2,.75,.1,1)' },
-      ));
-    }
+      )),
+    ];
   }
-  function applyHero(id, fromUser) {
+  const cwNote = $('[data-cw-note]');
+  function applyHero(id, mode) {
     const p = PRODUCTS[id];
     if (!p) return;
     heroCw = id;
@@ -385,14 +437,87 @@
     hero.style.setProperty('--em', p.hero.em);
     hero.dataset.tone = p.hero.tone || 'light';
     $('meta[name="theme-color"]').setAttribute('content', p.hero.bg);
-    $('[data-cw-note]').innerHTML = p.note;
-    paintDeck(id, fromUser);
-    paintCraft(fromUser);
+    cwNote.innerHTML = p.note;
+    if (mode && !reduce && cwNote.animate) {
+      cwNote.getAnimations().forEach((a) => a.cancel());
+      cwNote.animate({ opacity: [0, getComputedStyle(cwNote).opacity], transform: ['translateY(8px)', 'none'] }, { duration: 700, delay: 120, easing: 'cubic-bezier(.2,.75,.1,1)', fill: 'backwards' });
+    }
+    paintDeck(id, mode);
+    paintCraft(!!mode);
     queueUI();
   }
-  let booted = false;
-  const pickHero = radioGroup($$('[data-cw]', swWrap), 'cw', (id) => applyHero(id, booted));
+  let booted = false, autoStep = false;
+  const pickHero = radioGroup($$('[data-cw]', swWrap), 'cw', (id) => {
+    if (!booted) { applyHero(id, false); return; }
+    const i = ORDER.indexOf(heroCw), n = ORDER.length;
+    const mode = id === heroCw ? false : id === ORDER[(i + 1) % n] ? 'next' : id === ORDER[(i - 1 + n) % n] ? 'prev' : 'pop';
+    applyHero(id, mode);
+    if (!autoStep) carousel.hold();
+  });
   frontCard.addEventListener('click', () => openSheet(heroCw));
+
+  /* ---------------------------------------------------------------- */
+  /* Hero carousel: the colourways take turns                          */
+  /* ---------------------------------------------------------------- */
+  const carousel = (() => {
+    const CYCLE = 4600;  // each colourway holds this long (ms)
+    const HOLD = 10000;  // after someone picks one themselves, it stays a while longer
+    const pick = $('.hero__pick'), toggle = $('[data-auto]'), bagEl = $('#bag');
+    let enabled = !reduce, ready = false, onScreen = true, hover = false, keys = false;
+    let t = 0, dur = CYCLE, last = 0, raf = 0, ringOn = null;
+
+    const held = () => hover || keys || root.classList.contains('menu-open') || !bagEl.hidden || !!document.querySelector('dialog[open]');
+    function ring(p) {
+      const a = $('[data-cw][aria-checked="true"]', swWrap);
+      if (ringOn && ringOn !== a) ringOn.style.removeProperty('--t');
+      ringOn = a;
+      if (a) a.style.setProperty('--t', p.toFixed(4));
+    }
+    function frame(now) {
+      raf = requestAnimationFrame(frame);
+      const dt = last ? Math.min(now - last, 64) : 0;
+      last = now;
+      if (held()) return;
+      t += dt;
+      if (t >= dur) {
+        t = 0; dur = CYCLE;
+        const i = ORDER.indexOf(heroCw);
+        autoStep = true;
+        pickHero(ORDER[(i + 1) % ORDER.length]);
+        autoStep = false;
+      }
+      ring(t / dur);
+    }
+    function sync() {
+      hero.classList.toggle('is-auto', ready && enabled);
+      toggle.dataset.state = enabled ? 'playing' : 'paused';
+      toggle.setAttribute('aria-label', enabled ? 'Pause the colourways' : 'Play the colourways');
+      const run = ready && enabled && onScreen && !document.hidden;
+      if (run && !raf) { last = 0; raf = requestAnimationFrame(frame); }
+      if (!run && raf) { cancelAnimationFrame(raf); raf = 0; }
+    }
+
+    toggle.addEventListener('click', () => {
+      enabled = !enabled;
+      if (enabled) { ready = true; t = 0; dur = CYCLE; ring(0); }
+      sync();
+      toast(enabled ? 'Colourways rotating' : 'Colourways paused');
+    });
+    pick.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') hover = true; });
+    pick.addEventListener('pointerleave', () => { hover = false; });
+    const keyIn = (e) => { keys = e.target.matches(':focus-visible'); };
+    const keyOut = (e) => { if (!e.currentTarget.contains(e.relatedTarget)) keys = false; };
+    [pick, frontCard].forEach((el) => { el.addEventListener('focusin', keyIn); el.addEventListener('focusout', keyOut); });
+    document.addEventListener('visibilitychange', sync);
+    if (window.IntersectionObserver) {
+      new IntersectionObserver(([en]) => { onScreen = en.isIntersecting && en.intersectionRatio >= 0.35; sync(); }, { threshold: [0, 0.35, 0.6] }).observe(hero);
+    }
+
+    return {
+      start(delay) { setTimeout(() => { ready = true; sync(); }, delay); sync(); },
+      hold() { t = 0; dur = HOLD; ring(0); },
+    };
+  })();
 
   /* ---------------------------------------------------------------- */
   /* Drop 001 panels                                                   */
@@ -780,16 +905,14 @@
     gsap.from(letters, { yPercent: 70, opacity: 0, rotate: (i) => (i - 3) * 2.5, duration: 1.4, ease: 'expo.out', stagger: 0.055, delay: D0 });
     gsap.from('.hero__serif', { y: 40, opacity: 0, rotate: -9, duration: 1.4, ease: 'expo.out', delay: D0 + 0.35 });
     gsap.from('.hero__deck', { y: 120, rotate: -6, opacity: 0, duration: 1.8, ease: 'expo.out', delay: D0 + 0.1 });
-    gsap.from(['.hero__card--b1', '.hero__card--b2'], { x: 0, rotate: 0, duration: 1.6, ease: 'expo.out', delay: D0 + 0.5 });
+    gsap.from('.hero__deck', { '--spread': 0, duration: 1.6, ease: 'expo.out', delay: D0 + 0.5 }); // back cards fan out
     gsap.from(['.hero__tag', '.hero__lede', '.hero .cta-row', '.hero__pick'], { y: 24, opacity: 0, duration: 1.2, ease: 'expo.out', stagger: 0.07, delay: D0 + 0.45 });
 
     // hero on scroll: the city spreads, the deck fans out and lifts
     const heroST = { trigger: '.hero', start: 'top top', end: 'bottom top', scrub: true };
     gsap.to(letters, { x: (i) => `${(i - 3) * 7}vw`, ease: 'none', scrollTrigger: heroST });
     gsap.to('.hero__serif', { yPercent: -120, opacity: 0, ease: 'none', scrollTrigger: heroST });
-    gsap.to('.hero__deck', { yPercent: -12, ease: 'none', scrollTrigger: heroST });
-    gsap.to('.hero__card--b1', { xPercent: -16, rotate: -7, ease: 'none', scrollTrigger: heroST });
-    gsap.to('.hero__card--b2', { xPercent: 16, rotate: 7, ease: 'none', scrollTrigger: heroST });
+    gsap.to('.hero__deck', { yPercent: -12, '--fan': 1, ease: 'none', scrollTrigger: heroST }); // CSS turns --fan into the spread
 
     // manifesto
     const words = splitWords($('.manifesto__text'));
@@ -866,4 +989,6 @@
   booted = true;
   paintUI();
   ensureShots();
+  warmUp();
+  carousel.start((D0 + 0.9) * 1000); // first change lands once the hero has finished arriving
 })();
